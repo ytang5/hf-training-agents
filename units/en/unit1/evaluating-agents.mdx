@@ -51,7 +51,7 @@ Don't judge training from the training reward alone. Each step sees a few proble
 
 Which rule applies depends on whether the two scores come from the same job.
 
-Between two separate evaluations, in two jobs, a score difference below about 0.05 can be noise, since the base model alone moved that much from one job to the next. A difference in recovery needs about 10 points, more than between two runs of the same model, because a trained model has fewer runs with an error (down to about 200) and its rate moves more. SFT ([Unit 2](../unit2/evaluate)) raised the score by about 0.24, nearly five times the noise. Over our jobs, GRPO on the first turn (Unit 4) scored 0.639 to 0.664 and on-policy distillation (Unit 3) 0.610 to 0.639, so depending on which two evaluations you pair, GRPO comes out level with distillation or up to 0.054 ahead, mostly inside the noise. The hands-on's band of about 0.46 to 0.52 is the same idea applied to one model. It tells you whether a single run of the base model worked.
+Between two separate evaluations, in two jobs, a score difference below about 0.05 can be noise, since the base model alone moved that much from one job to the next. A difference in recovery needs about 10 points, more than between two runs of the same model, because a trained model has fewer runs with an error (down to about 200) and its rate moves more. SFT ([Unit 2](../unit2/evaluate.mdx)) raised the score by about 0.24, nearly five times the noise. Over our jobs, GRPO on the first turn (Unit 4) scored 0.639 to 0.664 and on-policy distillation (Unit 3) 0.610 to 0.639, so depending on which two evaluations you pair, GRPO comes out level with distillation or up to 0.054 ahead, mostly inside the noise. The hands-on's band of about 0.46 to 0.52 is the same idea applied to one model. It tells you whether a single run of the base model worked.
 
 For two models in the same job, the job-to-job part of the noise is gone, and the 0.05 rule is too coarse. Read the `[compare]` line the script prints for the pair, explained next. For GRPO against distillation in one job, it gives +0.020 with an interval of [-0.002, +0.042], too close to call on those problems.
 
@@ -82,19 +82,15 @@ If the whole interval is above 0, as in the line above, the later model is bette
 
 Training on a narrow task can make a model worse at things it wasn't trained on. This is called **forgetting**, and keeping those abilities is called **retention**. The coding score can't show it, since it only looks at the task you trained on. So once you have a trained model, also run a general benchmark the training never touched, with the base model in the same job, and read the paired difference as above.
 
-For this course's agent, `scripts/unit1/evaluate_retention.py` does it with [GSM8K](https://huggingface.co/datasets/openai/gsm8k), grade-school math word problems answered in plain text, with no tools. It takes the first 500 problems of the test split, runs each three times at temperature 1.0 with thinking off, as the coding evaluation does, and counts an answer as correct when its final number equals the reference. Put the base model first and your trained model next, mounted as in [Unit 2](../unit2/evaluate):
+For this course's agent, `scripts/unit1/evaluate_retention.py` does it with [GSM8K](https://huggingface.co/datasets/openai/gsm8k), grade-school math word problems answered in plain text, with no tools. It takes the first 500 problems of the test split, runs each three times at temperature 1.0 with thinking off, as the coding evaluation does, and counts an answer as correct when its final number equals the reference. Use the local checkpoint exported in [Unit 2](../unit2/evaluate.mdx) for the second model. Set `STUDENT_DIR` to its path inside the container. For example, a model under `runs/qwen3-reference` on the host is available at `/runs/qwen3-reference`.
 
 ```bash
-hf jobs uv run \
-  --flavor a100-large \
-  --timeout 1h \
-  -v hf://<you>/qwen3-1.7b-grpo:/models/grpo:ro \
-  scripts/unit1/evaluate_retention.py \
-  --models Qwen/Qwen3-1.7B /models/grpo \
-  --tokenizer Qwen/Qwen3-1.7B
+STUDENT_DIR=/runs/qwen3-reference
+docker compose run --rm eval /workspace/scripts/unit1/evaluate_retention.py \
+  --models Qwen/Qwen3-1.7B "$STUDENT_DIR" --tokenizer Qwen/Qwen3-1.7B
 ```
 
-The logs end with an `[eval] RESULT` line per model and a `[compare]` line in the same format as the coding evaluation. The run is optional. Our job with three models took about 15 minutes on an `a100-large` ($2.50 per hour), setup included, so about $0.60.
+The logs end with an `[eval] RESULT` line per model and a `[compare]` line in the same format as the coding evaluation. For an existing endpoint, the client accepts `--base-url` and the model IDs served there. This retention run is optional.
 
 We ran it with the base model, the SFT model of Unit 2 and the GRPO model of Unit 4 in one job:
 

@@ -15,3 +15,7 @@ diagrams/interactive/site/
 spaces/final-certificate/**/tasks.jsonl
 spaces/final-certificate/standin/
 spaces/final-certificate/hidden/
+
+# Local model, dataset, log and checkpoint artifacts
+/cache/
+/runs/

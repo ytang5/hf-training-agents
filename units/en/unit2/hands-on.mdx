@@ -1,54 +1,51 @@
 # Hands-on: SFT on agent traces
 
-In this exercise you train Qwen3-1.7B on traces of Qwen3-32B solving MBPP training problems. There are two steps, each one an HF Job:
+Train Qwen3-1.7B to imitate a stronger model's successful solutions on the MBPP training split. The published dataset contains 1,380 teacher traces with the conversation, tool calls and tool schema. Start with these traces so that your first training run uses the same data as the course.
 
-1. **Generate the traces** with [`scripts/unit2/generate_traces.py`](https://github.com/huggingface/training-agents-course/blob/main/scripts/unit2/generate_traces.py). It serves the teacher with vLLM, runs it four times on each training problem with the course's harness, keeps the runs that pass every test and pushes them as a private dataset to your account.
-2. **Train the student** with [`scripts/unit2/train_sft.py`](https://github.com/huggingface/training-agents-course/blob/main/scripts/unit2/train_sft.py). It runs `SFTTrainer` on that dataset, with the loss on the assistant turns only, and pushes the model as a private repo.
+## Train the student with ms-swift
 
-Then you evaluate it with the Unit 1 script, on the next page.
-
-> [!TIP]
-> Step 1 is the most expensive part of this unit. If you'd rather skip it, train on the traces we generated, [`training-agents-course/mbpp-teacher-traces`](https://huggingface.co/datasets/training-agents-course/mbpp-teacher-traces): pass it as `--dataset` in step 2. They come from the same script and teacher, and we checked them for leaked tokens before publishing them.
-
-## Run it
-
-From the root of the course repository, generate the traces. Replace `<you>` with your Hub username:
+Prepare the `train` service as described in the [project README](../../../README.md). From the repository root, try four examples and one optimizer update:
 
 ```bash
-hf jobs uv run \
-  --flavor h200 \
-  --timeout 1h \
-  -s HF_TOKEN \
-  scripts/unit2/generate_traces.py \
-  --teacher Qwen/Qwen3-32B \
-  --samples-per-problem 4 \
-  --push-to <you>/mbpp-teacher-traces
+set -o pipefail
+docker compose run --rm -T train /workspace/scripts/unit2/train_swift.py \
+  --model Qwen/Qwen3-1.7B --dataset training-agents-course/mbpp-teacher-traces \
+  --lora --batch-size 1 --gradient-accumulation-steps 1 --limit 4 --max-steps 1 \
+  --output-dir /runs/swift-smoke 2>&1 | tee runs/swift-smoke.log
 ```
 
-This job takes a while. To get your terminal back, add `--detach` after `run` and follow the logs with `hf jobs logs -f <job_id>`, as in [Unit 1](../unit1/hands-on).
+The trainer expands tool calls into ms-swift's agent message format. Look in `runs/swift-smoke/traces.jsonl` for the converted data and `runs/swift-smoke/model` for the exported model. The output directory must be new or empty. This short run checks data conversion, training and export. Its score is too noisy for a comparison with the course.
 
-It takes about 20 minutes on an H200 (`h200`, $5 per hour), so around $1.70. The teacher needs a big GPU to fit, which is why this step is the most expensive one.
+For a full LoRA experiment, change the output directory, remove `--limit` and `--max-steps`, and train on the two default epochs. To match the reference experiment's 16 examples per optimizer update on one GPU, use `--batch-size 1 --gradient-accumulation-steps 16`. Omitting `--lora` selects full-parameter training and uses more memory. [Unit 2 evaluation](./evaluate.mdx) shows how to compare the exported model with its base.
 
-When it finishes, train the student on the traces:
+## Run the reference TRL recipe
+
+The reference trainer reads the same public traces directly. This example uses the original two-epoch full-parameter recipe and saves a complete model in `runs/qwen3-reference`:
 
 ```bash
-hf jobs uv run \
-  --flavor a100-large \
-  --timeout 1h \
-  -s HF_TOKEN \
-  scripts/unit2/train_sft.py \
-  --dataset <you>/mbpp-teacher-traces \
-  --push-to <you>/qwen3-1.7b-sft \
-  --trackio-space-id <you>/training-agents-course-trackio
+docker compose build reference
+docker compose run --rm -T reference /workspace/scripts/unit2/train_sft.py \
+  --dataset training-agents-course/mbpp-teacher-traces \
+  --epochs 2 --output-dir /runs/qwen3-reference \
+  2>&1 | tee runs/qwen3-reference.log
 ```
 
-`--trackio-space-id` sends the training curves to a Trackio Space in your account. If the Space doesn't exist yet, the script creates it private, like the model repo (see [Trackio](../unit0/onboarding#trackio-where-training-curves-live) in Unit 0). Open it on the Hub to watch the loss while the job runs. At the end of training the logs show a warning that Trackio could not freeze the Space. You can ignore it. The automatic frozen copy of the dashboard is public by default, so it's skipped. Unit 7 shows how to make one yourself when you want to share your curves.
+To compare ms-swift and TRL, select the same training method (full or LoRA), effective batch size and data in both. Tool calls and assistant text should receive the training loss, while environment output stays as context. Compare a tokenized multi-turn example in each trainer when changing templates.
 
+## Optional: generate the traces yourself
 
-It takes about 12 minutes on an A100 (`a100-large`, $2.50 per hour), so around $0.50. Training itself is about 5 minutes. The rest is installing packages and downloading the model.
+Serve your teacher on a tool-capable endpoint. The original experiment used Qwen3-32B. If you use a different teacher, record its actual model ID and keep its dataset separate when comparing training methods. Start with a few MBPP training problems before expanding to all 464:
 
-You can also hand this page to your code agent. It can read the `.md` version and run the same commands. See [Working through the course with your agent](../unit0/onboarding#working-through-the-course-with-your-agent).
+```bash
+BASE_URL=http://host.docker.internal:8000/v1
+TEACHER=Qwen/Qwen3-32B              # replace with the actual served model ID
+docker compose run --rm -T client /workspace/scripts/unit2/generate_traces.py \
+  --base-url "$BASE_URL" --teacher "$TEACHER" \
+  --num-problems 4 --samples-per-problem 1 --concurrency 1 \
+  2>&1 | tee runs/teacher-sample.log
+```
 
+For a full run, remove `--num-problems` and set `--samples-per-problem 4`. The script retains the traces that pass every test and saves them to `runs/mbpp-teacher-traces/data/train.parquet`. A small sample can yield no passing traces. Archive a dataset you want to keep before generating another one in the same working directory. Pass `--dataset /runs/mbpp-teacher-traces` to either trainer for your own data.
 
 ## What to expect
 
@@ -56,18 +53,18 @@ The trace job prints progress every 100 attempts and ends with a summary like th
 
 ```text
 [traces] done in ... min: 1380/1856 attempts fully solved, 385/464 problems with at least one, 1.2 tool calls per kept trace
-[traces] pushed 1380 traces to <you>/mbpp-teacher-traces (private)
+[traces] saved 1380 traces to mbpp-teacher-traces/data/train.parquet
 ```
 
 Your numbers will be a little different, because the teacher samples at temperature 1.0.
 
-The training job runs two **epochs**, which means two full passes over the traces. It makes about 170 **optimizer steps** (174 in our runs), each one an update of the weights from a batch of 16 traces, and logs the loss every five steps. The loss is the average cross-entropy on the assistant tokens, as explained on [Training only on the assistant turns](./completion-only-loss). In our runs of the script it followed the same shape:
+The original full TRL training run used two **epochs**, which means two full passes over the traces. It makes about 170 **optimizer steps** (174 in our runs), each one an update of the weights from a batch of 16 traces, and logs the loss every five steps. The loss is the average cross-entropy on the assistant tokens, as explained on [Training only on the assistant turns](./completion-only-loss.mdx). In our runs of the script it followed the same shape:
 
 - It starts at about 1.1 to 1.3 on the first steps and falls to about 0.3 within the first quarter of the first epoch.
 - It ends the first epoch at about 0.25.
 - It drops a little when the second epoch starts, because the model now sees traces it has already trained on, and ends at about 0.17 to 0.18.
 
-You can follow these numbers in the `train/loss` curve on your Trackio Space. If your run ends far from that, check the trace count first, then the logs for warnings about the mask.
+Look for loss entries in your local training log. If a comparable full run ends far from the reference curve, check the trace count and the supervision mask before changing the learning rate.
 
 <figure class="image text-center">
   <iframe src="https://training-agents-course-figures.static.hf.space/unit2-sft-loss.html" title="SFT training loss" width="100%" style="border: 0; height: max(398px, min(398px, calc(422px - (100vw - 320px) * 0.06), calc((1024px - 100vw) * 4000)));" loading="lazy"></iframe>
@@ -76,13 +73,13 @@ You can follow these numbers in the `train/loss` curve on your Trackio Space. If
 
 ## Inside the script
 
-Most of `train_sft.py` handles the command-line flags, Trackio and the upload. The training itself is this:
+The reference implementation in [`train_sft.py`](../../../scripts/unit2/train_sft.py) runs the following TRL training loop:
 
 ```python
 from datasets import load_dataset
 from trl import SFTConfig, SFTTrainer
 
-dataset = load_dataset("<you>/mbpp-teacher-traces", split="train").select_columns(["messages", "tools"])
+dataset = load_dataset("training-agents-course/mbpp-teacher-traces", split="train").select_columns(["messages", "tools"])
 # Render the traces with thinking off, the way the agent runs at evaluation.
 dataset = dataset.map(lambda _: {"chat_template_kwargs": {"enable_thinking": False}})
 
@@ -108,7 +105,7 @@ Each row has a `messages` column with the conversation and a `tools` column with
 
 The settings below use a few more terms. The **learning rate** sets how big each update is, and a **cosine schedule** lowers it smoothly during training, after a short **warmup** where it rises from zero. When a batch doesn't fit in memory, **gradient accumulation** adds up several smaller batches before each update, and **gradient checkpointing** saves memory by recomputing some values instead of storing them. **bf16** is a 16-bit number format that halves memory compared with 32-bit. TRL turns on gradient checkpointing and bf16 by default, so the script doesn't set them.
 
-The script updates every weight of the model, which is called **full fine-tuning**. For a 1.7B model that fits on one A100, so the script doesn't use LoRA, a lighter method that trains a small set of extra weights. The [advanced page](./advanced) explains when you'd want it.
+The script updates every weight of the model, which is called **full fine-tuning**. For a 1.7B model that fits on one A100, so the script doesn't use LoRA, a lighter method that trains a small set of extra weights. The [advanced page](./advanced.mdx) explains when you'd want it.
 
 These are the settings `train_sft.py` changes from TRL's defaults, so you know what to change if you experiment. The Default column is what `SFTConfig` uses in TRL 1.18 when a setting isn't passed:
 
@@ -124,33 +121,16 @@ These are the settings `train_sft.py` changes from TRL's defaults, so you know w
 
 ## Try a change
 
-The settings table says we didn't compare two epochs with one. Run the training command again with one epoch, a new repo and a new run name:
+To test the effect of a second epoch, repeat the reference training in a separate directory and evaluate both trained models in the same run:
 
 ```bash
-hf jobs uv run \
-  --flavor a100-large \
-  --timeout 1h \
-  -s HF_TOKEN \
-  scripts/unit2/train_sft.py \
-  --dataset <you>/mbpp-teacher-traces \
-  --push-to <you>/qwen3-1.7b-sft-1-epoch \
-  --trackio-space-id <you>/training-agents-course-trackio \
-  --run-name sft-1-epoch \
-  --epochs 1
+docker compose run --rm reference /workspace/scripts/unit2/train_sft.py \
+  --dataset training-agents-course/mbpp-teacher-traces \
+  --epochs 1 --output-dir /runs/qwen3-reference-1-epoch
+
+docker compose run --rm eval /workspace/scripts/unit1/evaluate.py \
+  --models /runs/qwen3-reference /runs/qwen3-reference-1-epoch \
+  --tokenizer Qwen/Qwen3-1.7B --concurrency 4 --num-samples 3
 ```
 
-Then evaluate the new model in the same job as your first SFT model. The job mounts each model as its own volume, one `-v` per model, as on the [next page](./evaluate):
-
-```bash
-hf jobs uv run \
-  --flavor l4x1 \
-  --timeout 1h \
-  -v hf://<you>/qwen3-1.7b-sft:/models/sft:ro \
-  -v hf://<you>/qwen3-1.7b-sft-1-epoch:/models/sft-1-epoch:ro \
-  scripts/unit1/evaluate.py \
-  --models /models/sft /models/sft-1-epoch \
-  --tokenizer Qwen/Qwen3-1.7B \
-  --num-samples 3
-```
-
-Read the `[compare]` line for the pair. If its interval includes 0, the second pass over the traces isn't adding anything you can measure. We haven't run this. It costs about $0.50 to train and $0.40 to evaluate.
+Read the `[compare]` line. If its interval includes zero, the second pass over the traces has no measurable effect in this comparison. The [next page](./evaluate.mdx) explains the paired interval and how the authors measured recovery from tool errors.

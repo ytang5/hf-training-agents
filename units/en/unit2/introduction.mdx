@@ -13,7 +13,7 @@ This is **supervised fine-tuning (SFT)**, the same method used to turn a base mo
 
 In this unit you'll learn:
 
-- How to get traces from a bigger model that solves the training problems with the same [harness](../unit1/vocabulary) as our agent, keeping only the runs that pass every test.
+- How to get traces from a bigger model that solves the training problems with the same [harness](../unit1/vocabulary.mdx) as our agent, keeping only the runs that pass every test.
 - What a trace dataset looks like, and how TRL turns it into training tokens.
 - Why the loss only counts the assistant turns, and not the prompt or the tool results.
 - What SFT is good at and what it misses. It improves the score a lot, and the agent ends up recovering from its own errors less often.
@@ -21,4 +21,4 @@ In this unit you'll learn:
 > [!TIP]
 > If chat templates or `SFTTrainer` are new to you, the LLM Course covers them in [Chat Templates](https://huggingface.co/learn/llm-course/chapter11/2) and [Supervised Fine-Tuning](https://huggingface.co/learn/llm-course/chapter11/3).
 
-In the hands-on exercise you'll generate the traces, train Qwen3-1.7B on them and evaluate it against the base model in the same job. The whole exercise costs about $2.60 on HF Jobs, evaluation included.
+In the local hands-on exercise you'll use the published traces or generate your own, train Qwen3-1.7B with ms-swift or the reference TRL trainer, and evaluate it against the base model in the same run.

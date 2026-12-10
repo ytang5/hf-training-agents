@@ -15,7 +15,7 @@ Agent vocabulary is still settling, and different projects use the same word for
 In the running example, each one is a concrete piece of code from the hands-on script:
 
 - the scaffolding is the task prompt (`TASK_TEMPLATE`) and the description of the `run_python` tool (`TOOLS`),
-- the harness is the `solve_one` function in [`scripts/unit1/evaluate.py`](https://github.com/huggingface/training-agents-course/blob/main/scripts/unit1/evaluate.py), about 50 lines of Python that call the model, pass its `run_python` calls to the environment, append the output and repeat, up to six times,
+- the harness is the `solve_one` function in [`scripts/unit1/evaluate.py`](../../../scripts/unit1/evaluate.py), about 50 lines of Python that call the model, pass its `run_python` calls to the environment, append the output and repeat, up to six times,
 - the environment is the coding environment server, which gives each rollout its own live Python session, executes the code and runs the problem's tests at the end.
 
 We wrote this harness, so it's a **white box** where we see every prompt, tool call and token. Units 2 to 5 train through a white-box loop, ours or TRL's, and Unit 6 covers training through **black-box** agents like OpenCode, where the trainer only sees the calls they make to the model. A figure in Unit 6 compares the two.

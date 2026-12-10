@@ -14,17 +14,14 @@ Unit 2: supervised fine-tuning on agent traces. Trains the student on the teache
 collected by `generate_traces.py`, with the loss only on the assistant turns (the model's own
 text and tool calls). The tool results stay in the sequence as context but don't count.
 
-hf jobs uv run \
-  --flavor a100-large \
-  --timeout 1h \
-  -s HF_TOKEN \
-  scripts/unit2/train_sft.py \
-  --dataset <you>/mbpp-teacher-traces \
-  --push-to <you>/qwen3-1.7b-sft \
-  --trackio-space-id <you>/training-agents-course-trackio
+Local TRL reference run from the repository root:
+    docker compose run --rm reference /workspace/scripts/unit2/train_sft.py --dataset training-agents-course/mbpp-teacher-traces --output-dir /runs/qwen3-reference
+This local adaptation also saves merged LoRA weights when no Hub destination is set.
 """
 
 import argparse
+import json
+from pathlib import Path
 
 from datasets import load_dataset
 from trl import SFTConfig, SFTTrainer
@@ -35,6 +32,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", type=str, default="Qwen/Qwen3-1.7B")
     parser.add_argument("--dataset", type=str, required=True)
     parser.add_argument("--epochs", type=float, default=2)
+    parser.add_argument("--output-dir", help="Directory for training outputs and the final local model.")
+    parser.add_argument("--batch-size", type=int, default=SFTConfig.per_device_train_batch_size,
+                        help="Number of training examples per device per microbatch.")
+    parser.add_argument("--max-steps", type=int, default=SFTConfig.max_steps,
+                        help="Positive values override the epoch count.")
     parser.add_argument("--learning-rate", type=float, default=None, help="Defaults to 1e-5, or 1e-4 with --lora.")
     parser.add_argument("--lora", action="store_true", help="Train a LoRA adapter (r=16, all linear layers) and push the merged model.")
     parser.add_argument("--run-name", type=str, default="unit2-sft", help="Name of this run in Trackio.")
@@ -43,14 +45,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def add_rope_theta(config: dict) -> bool:
+    rope = config.get("rope_parameters") or {}
+    if "rope_theta" in config or "rope_theta" not in rope:
+        return False
+    config["rope_theta"] = rope["rope_theta"]
+    return True
+
+
 def make_servable_by_vllm(repo_id: str, base_model: str) -> None:
     """Patch a pushed checkpoint so vLLM serves it reliably.
 
     Copies the base model's tokenizer files (training doesn't change them) and a top-level
     `rope_theta` next to `rope_parameters` in the config.
     """
-    import json
-
     from huggingface_hub import HfApi, hf_hub_download
 
     api = HfApi()
@@ -61,9 +69,7 @@ def make_servable_by_vllm(repo_id: str, base_model: str) -> None:
             continue
         api.upload_file(path_or_fileobj=path, path_in_repo=name, repo_id=repo_id)
     config = json.load(open(hf_hub_download(repo_id, "config.json")))
-    rope = config.get("rope_parameters") or {}
-    if "rope_theta" not in config and "rope_theta" in rope:
-        config["rope_theta"] = rope["rope_theta"]
+    if add_rope_theta(config):
         api.upload_file(
             path_or_fileobj=json.dumps(config, indent=2).encode(), path_in_repo="config.json", repo_id=repo_id
         )
@@ -90,7 +96,9 @@ def main() -> None:
         train_dataset=dataset,
         peft_config=peft_config,
         args=SFTConfig(
-            output_dir=args.model.split("/")[-1].lower() + "-sft",
+            output_dir=args.output_dir or args.model.split("/")[-1].lower() + "-sft",
+            per_device_train_batch_size=args.batch_size,
+            max_steps=args.max_steps,
             assistant_only_loss=True,
             num_train_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -121,6 +129,18 @@ def main() -> None:
         trainer.push_to_hub(tags=["training-agents-course"])
         make_servable_by_vllm(args.push_to, base_model=args.model)
         print(f"[sft] pushed to {args.push_to} (private)", flush=True)
+    else:
+        target = Path(trainer.args.output_dir)
+        if args.lora:
+            trainer.model.merge_and_unload().save_pretrained(target)
+        else:
+            trainer.save_model(str(target))
+        trainer.processing_class.save_pretrained(target)
+        config_path = target / "config.json"
+        config = json.loads(config_path.read_text())
+        if add_rope_theta(config):
+            config_path.write_text(json.dumps(config, indent=2) + "\n")
+        print(f"[sft] saved full model to {target}", flush=True)
 
 
 if __name__ == "__main__":

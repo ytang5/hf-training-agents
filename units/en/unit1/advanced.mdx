@@ -4,7 +4,7 @@ This page goes deeper into evaluating agents. You don't need it to follow the co
 
 ## Template mismatches
 
-In [Anatomy of an agent trace](./anatomy-of-a-trace) you saw that, with thinking turned off, Qwen3's chat template adds an empty `<think>` block to the last assistant turn only. When the agent runs, though, the template puts that empty block at the end of the prompt, right before the model writes each new turn.
+In [Anatomy of an agent trace](./anatomy-of-a-trace.mdx) you saw that, with thinking turned off, Qwen3's chat template adds an empty `<think>` block to the last assistant turn only. When the agent runs, though, the template puts that empty block at the end of the prompt, right before the model writes each new turn.
 
 This means no single rendering of a multi-turn trace matches, turn by turn, what the model saw while it wrote. When the agent writes its second turn, the prompt shows the first turn without the think block and ends with a new empty one. A training example renders the whole conversation once, so it has to pick one layout:
 

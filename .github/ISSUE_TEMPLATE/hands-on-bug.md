@@ -7,12 +7,13 @@ labels: hands-on
 **Before you post: remove every token from what you paste.** Search your logs for `hf_` and replace anything you find with `<REDACTED>`.
 
 **Unit and page**
-For example: Unit 4, Hands-on: GRPO with verifiable rewards.
+For example: Unit 2, Hands-on: SFT on agent traces.
 
 **How you ran it**
-- [ ] HF Jobs, by hand
-- [ ] HF Jobs, with a code agent (which one?)
-- [ ] Colab
+- [ ] External inference endpoint (client)
+- [ ] ms-swift training (train)
+- [ ] Self-hosted vLLM or TRL reference (eval / reference)
+- [ ] Other environment
 
 **The exact command**
 
@@ -20,9 +21,9 @@ For example: Unit 4, Hands-on: GRPO with verifiable rewards.
 
 ```
 
-**Job ID and hardware** (from `hf jobs ps` or the job page)
+**GPU, architecture, driver, Docker image and served model ID**
 
 **What happened**
-The last 50 lines of the log (`hf jobs logs --tail 50 <job_id>`), tokens removed.
+Include the relevant traceback or last 50 lines of your local run log, tokens removed.
 
 **What you expected**

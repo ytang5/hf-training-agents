@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Local course adaptation: --base-url can reuse a running model endpoint.
+
 # /// script
 # dependencies = [
 #     "vllm==0.29.0",
@@ -35,6 +37,7 @@ bootstrap interval over problems).
 """
 
 import argparse
+from contextlib import contextmanager
 import re
 import concurrent.futures
 import json
@@ -155,6 +158,10 @@ def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subproces
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Held-out MBPP eval with the coding env.")
+    parser.add_argument(
+        "--base-url", help="Use an existing OpenAI-compatible vLLM API (including /v1). "
+        "Pass a served model ID. Server launch options only apply when this flag is omitted.",
+    )
     parser.add_argument("--models", nargs="+", required=True, help="Model ids to evaluate in turn.")
     parser.add_argument("--env-url", type=str, default="local", help="Coding environment URL, or `local` to start one inside the job (default).")
     parser.add_argument(
@@ -266,7 +273,17 @@ def _server_ready(client: OpenAI) -> bool:
         return False
 
 
-def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list[float]:
+@contextmanager
+def model_client(model: str, args: argparse.Namespace):
+    if args.base_url:
+        with OpenAI(base_url=args.base_url, api_key=os.environ.get("VLLM_API_KEY") or "none") as client:
+            models = client.with_options(max_retries=0, timeout=10.0).models.list()
+            model_ids = [entry.id for entry in models.data]
+            if model not in model_ids:
+                raise ValueError(f"{model!r} is not served by {args.base_url}. Available model IDs: {model_ids}")
+            yield client
+        return
+
     cmd = ["vllm", "serve", model, "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", args.tool_call_parser]
     if args.max_model_len:
         cmd += ["--max-model-len", str(args.max_model_len)]
@@ -279,6 +296,8 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
         cmd += ["--tokenizer", args.tokenizer]
     if args.hf_overrides:
         cmd += ["--hf-overrides", args.hf_overrides]
+    if gpu_memory_fraction := os.environ.get("COURSE_GPU_MEMORY_FRACTION"):
+        cmd += ["--gpu-memory-utilization", gpu_memory_fraction]
     server_log = open("vllm_server.log", "w")
     # FlashInfer's sampler and DeepGEMM (used on H100/H200) need extra CUDA tooling that the
     # default HF Jobs image doesn't ship. vLLM's defaults without them work everywhere.
@@ -301,6 +320,15 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
             print("".join(l for l in lines if "ERROR" in l or "Error" in l)[-6000:], flush=True)
             print("".join(lines[-15:]), flush=True)
             raise RuntimeError(f"vLLM server for {model} never came up")
+        yield client
+    finally:
+        server.terminate()
+        server.wait(timeout=60)
+        time.sleep(10)
+
+
+def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list[float]:
+    with model_client(model, args) as client:
         print(f"[eval] {model}: server up, evaluating {len(problems)} problems", flush=True)
         scores = [0.0] * len(problems)  # in the order of `problems`, so models can be compared problem by problem
         finished = []
@@ -318,10 +346,6 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
                 if i % 25 == 0:
                     print(f"[eval] {model}: {i}/{len(problems)}, running mean {statistics.mean(finished):.4f}", flush=True)
         return scores
-    finally:
-        server.terminate()
-        server.wait(timeout=60)
-        time.sleep(10)
 
 
 def load_problems(problem_set: str):

@@ -1,0 +1,49 @@
+name: hf-training-agents
+x-job: &job
+  init: true
+  working_dir: /runs
+  user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+  environment:
+    HOME: /tmp
+    USER: course
+    LOGNAME: course
+    TORCHINDUCTOR_CACHE_DIR: /cache/torchinductor
+    HF_HOME: /cache/huggingface
+    XDG_CACHE_HOME: /cache
+    MODELSCOPE_CACHE: /cache/modelscope
+    HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+    PYTHONUNBUFFERED: "1"
+    COURSE_GPU_MEMORY_FRACTION: "${COURSE_GPU_MEMORY_FRACTION:-0.20}"
+  volumes:
+    - ./scripts:/workspace/scripts:ro
+    - ./cache:/cache
+    - ./runs:/runs
+services:
+  client:
+    <<: *job
+    build: {context: ., target: client}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    command: ["/workspace/scripts/unit1/evaluate.py", "--help"]
+  train:
+    <<: *job
+    gpus: all
+    shm_size: 8gb
+    build:
+      context: .
+      target: train
+      args:
+        SWIFT_BASE: "${SWIFT_BASE:-python:3.12-slim}"
+        TORCH_INDEX_URL: "${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu128}"
+    command: ["/workspace/scripts/unit2/train_swift.py", "--help"]
+  reference:
+    <<: *job
+    gpus: all
+    shm_size: 8gb
+    build: {context: ., target: reference}
+    command: ["/workspace/scripts/unit2/train_sft.py", "--help"]
+  eval:
+    <<: *job
+    gpus: all
+    shm_size: 8gb
+    build: {context: ., target: eval}
+    command: ["/workspace/scripts/unit1/evaluate.py", "--help"]

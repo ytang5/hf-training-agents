@@ -1,3 +1,5 @@
+# Local course adaptation: --base-url can reuse a running model endpoint.
+
 # /// script
 # dependencies = [
 #     "vllm==0.29.0",
@@ -31,6 +33,7 @@ hf jobs uv run \
 """
 
 import argparse
+from contextlib import contextmanager
 import re
 import concurrent.futures
 import json
@@ -141,6 +144,10 @@ def start_local_env(max_sessions: int, port: int = 8001) -> tuple[str, subproces
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Collect teacher traces on MBPP training problems.")
+    parser.add_argument(
+        "--base-url", help="Use an existing OpenAI-compatible vLLM API (including /v1). "
+        "Pass a served model ID. Server launch options only apply when this flag is omitted.",
+    )
     parser.add_argument("--teacher", type=str, required=True)
     parser.add_argument("--env-url", type=str, default="local", help="Coding environment URL, or `local` to start one inside the job (default).")
     parser.add_argument("--samples-per-problem", type=int, default=4)
@@ -256,16 +263,22 @@ def redact(messages: list[dict]) -> list[dict]:
     return json.loads(SECRET_PATTERN.sub("<REDACTED>", text))
 
 
-def main() -> None:
-    args = parse_args()
-    if args.env_url == "local":
-        args.env_url, _env_server = start_local_env(max_sessions=args.concurrency)
-    problems = load_problems(args.num_problems)
-    jobs = [p for p in problems for _ in range(args.samples_per_problem)]
+@contextmanager
+def model_client(model: str, args: argparse.Namespace):
+    if args.base_url:
+        with OpenAI(base_url=args.base_url, api_key=os.environ.get("VLLM_API_KEY") or "none") as client:
+            models = client.with_options(max_retries=0, timeout=10.0).models.list()
+            model_ids = [entry.id for entry in models.data]
+            if model not in model_ids:
+                raise ValueError(f"{model!r} is not served by {args.base_url}. Available model IDs: {model_ids}")
+            yield client
+        return
 
     # FlashInfer's sampler and DeepGEMM need CUDA tooling the default HF Jobs image doesn't ship.
     env = {**os.environ, "VLLM_USE_FLASHINFER_SAMPLER": "0", "VLLM_USE_DEEP_GEMM": "0"}
-    cmd = ["vllm", "serve", args.teacher, "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+    cmd = ["vllm", "serve", model, "--port", "8000", "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+    if gpu_memory_fraction := os.environ.get("COURSE_GPU_MEMORY_FRACTION"):
+        cmd += ["--gpu-memory-utilization", gpu_memory_fraction]
     server_log = open("vllm_server.log", "w")
     server = subprocess.Popen(cmd, stdout=server_log, stderr=subprocess.STDOUT, env=env)
     client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
@@ -285,8 +298,22 @@ def main() -> None:
             with open("vllm_server.log") as f:
                 lines = f.readlines()
             print("".join(l for l in lines if "ERROR" in l or "Error" in l)[-6000:], flush=True)
-            raise RuntimeError(f"vLLM server for {args.teacher} never came up")
+            raise RuntimeError(f"vLLM server for {model} never came up")
 
+        yield client
+    finally:
+        server.terminate()
+        server.wait(timeout=60)
+
+
+def main() -> None:
+    args = parse_args()
+    if args.env_url == "local":
+        args.env_url, _env_server = start_local_env(max_sessions=args.concurrency)
+    problems = load_problems(args.num_problems)
+    jobs = [p for p in problems for _ in range(args.samples_per_problem)]
+
+    with model_client(args.teacher, args) as client:
         print(f"[traces] {args.teacher}: {len(problems)} problems x {args.samples_per_problem} samples", flush=True)
         start = time.time()
         results = []
@@ -300,9 +327,6 @@ def main() -> None:
                 if i % 100 == 0:
                     solved = sum(r["reward"] == 1.0 for r in results)
                     print(f"[traces] {i}/{len(jobs)} attempts, {solved} fully solved", flush=True)
-    finally:
-        server.terminate()
-        server.wait(timeout=60)
 
     if args.first_turn_only:
         # Off-policy counterpart of Unit 3's first-turn distillation: the teacher's first turn, unfiltered.
@@ -331,6 +355,19 @@ def main() -> None:
             raise RuntimeError("possible secret in the traces, not pushing")
         dataset.push_to_hub(args.push_to, private=True)
         print(f"[traces] pushed {len(dataset)} traces to {args.push_to} (private)", flush=True)
+    else:
+        if not len(dataset):
+            raise RuntimeError("No training traces were kept. A local dataset was not written.")
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        target = Path("mbpp-teacher-traces/data/train.parquet")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / target.name
+            dataset.to_parquet(str(staged))
+            staged.replace(target)
+        print(f"[traces] saved {len(dataset)} traces to {target}", flush=True)
 
 
 if __name__ == "__main__":

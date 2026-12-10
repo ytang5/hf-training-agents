@@ -8,7 +8,7 @@ SFT is often the first step of a longer recipe. The model learns the format and 
 
 ## LoRA
 
-The hands-on exercise updates every weight of the model, which is called **full fine-tuning**. For a 1.7B model that fits on one A100, and training takes about five minutes. With a bigger model, or a smaller GPU, you'd use **LoRA** instead. The original weights stay frozen and the trainer learns a small set of extra weights added to some layers. It uses much less memory, and the result is a small adapter you can load on top of the base model.
+The upstream TRL reference exercise updates every weight of the model, which is called **full fine-tuning**. For a 1.7B model that fits on one A100, and training takes about five minutes. With a bigger model, or a smaller GPU, you'd use **LoRA** instead. The original weights stay frozen and the trainer learns a small set of extra weights added to some layers. It uses much less memory, and the result is a small adapter you can load on top of the base model.
 
 In TRL you pass a `peft_config` to `SFTTrainer`:
 
@@ -20,7 +20,7 @@ trainer = SFTTrainer(..., peft_config=LoraConfig(r=16, lora_alpha=32, target_mod
 
 LoRA usually needs a higher learning rate than full fine-tuning, around 1e-4 instead of 1e-5. See [LoRA without regret](https://huggingface.co/docs/trl/lora_without_regret) in the TRL docs for how close it gets to full fine-tuning and which settings matter.
 
-The course script has a `--lora` flag that does this (with `r=16`, all linear layers and a learning rate of 1e-4), then merges the adapter into the model before pushing it, so the evaluation script loads it like any other model. On the same traces as the hands-on:
+The local TRL reference script accepts `--lora` with rank 16, all linear layers and a learning rate of 1e-4. It saves merged weights in the specified output directory. Use the ms-swift run and export steps in the [project README](../../../README.md) to train with the same LoRA settings and evaluate the merged student. On the published traces the upstream TRL jobs measured these gains:
 
 | Model | Gain over the base model in the same job |
 |---|---|

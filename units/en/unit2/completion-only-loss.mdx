@@ -4,7 +4,7 @@ A trace has text from three sources: the prompt, which we wrote, the tool result
 
 Training on every token would teach the model to predict the prompt and the tool output, which are given at inference time, and spend most of the training on text the model never writes. In our dataset about a third of the tokens are the teacher's own (34% of all the tokens, counted as TRL renders the traces), and in agent traces with long prompts or long tool outputs the share is much smaller, 4 to 8% in the OpenCode example of Unit 6.
 
-So we compute the loss only on the assistant turns. The other tokens stay in the sequence as context, but they don't count in the loss. This **masking**, which you saw in [Anatomy of an agent trace](../unit1/anatomy-of-a-trace), gives each token a 1 if it counts and a 0 if it doesn't. Here is the mask on a real trace from our dataset, the two-call `reverse_words` trace from [Learning from traces](./learning-from-traces):
+So we compute the loss only on the assistant turns. The other tokens stay in the sequence as context, but they don't count in the loss. This **masking**, which you saw in [Anatomy of an agent trace](../unit1/anatomy-of-a-trace.mdx), gives each token a 1 if it counts and a 0 if it doesn't. Here is the mask on a real trace from our dataset, the two-call `reverse_words` trace from [Learning from traces](./learning-from-traces.mdx):
 
 <figure class="image text-center" style="container-type: inline-size;">
   <iframe src="https://training-agents-course-figures.static.hf.space/unit2-loss-mask.html" title="The loss mask on a real trace" width="100%" style="border: 0; height: max(calc(1139px - 100cqw * 0.4), min(calc(2527px - 100cqw * 3), calc((348px - 100cqw) * 9999)), min(calc(1701px - 100cqw * 0.8), calc((668px - 100cqw) * 9999)));" loading="lazy"></iframe>
@@ -13,7 +13,7 @@ So we compute the loss only on the assistant turns. The other tokens stay in the
 
 This trace has a lower share than the dataset (22% here, 34% overall) because the teacher's turns are short, a one-line function, a one-line test and a two-sentence answer, after about 270 tokens of tool description, rules and task that every trace has in much the same form.
 
-The role header of each assistant turn is masked, and so is the empty `<think></think>` block after it, which comes from TRL's own version of Qwen3's chat template ([Template mismatches](../unit1/advanced#template-mismatches) in Unit 1 explains why that's a small difference). With thinking off, that block is already part of the prompt when the agent runs, so the model never writes it. Everything after it counts, including the end-of-turn token `<|im_end|>`. The harness reads that token as the end of the turn, so a model that doesn't learn it keeps writing.
+The role header of each assistant turn is masked, and so is the empty `<think></think>` block after it, which comes from TRL's own version of Qwen3's chat template ([Template mismatches](../unit1/advanced.mdx#template-mismatches) in Unit 1 explains why that's a small difference). With thinking off, that block is already part of the prompt when the agent runs, so the model never writes it. Everything after it counts, including the end-of-turn token `<|im_end|>`. The harness reads that token as the end of the turn, so a model that doesn't learn it keeps writing.
 
 In TRL you turn the mask on with one option:
 
@@ -43,7 +43,7 @@ For each counted token \\( x_t \\), the model reads the tokens before it and giv
 
 $$\text{loss} = -\frac{1}{N} \sum_{t \,\in\, \text{counted}} \log p(x_t \mid x_1, \ldots, x_{t-1})$$
 
-This is the **cross-entropy** loss, also called the **negative log-likelihood**, the same loss used to pretrain the model. The mask only decides which positions go into the sum. TRL averages over every counted token in the batch, not trace by trace, so a long trace weighs more than a short one. This is the number the trainer logs. Our run on the [hands-on page](./hands-on) ends at about 0.18, which means the model gives the teacher's tokens a probability of about 0.84 on average (\\( e^{-0.18} \\), a geometric mean).
+This is the **cross-entropy** loss, also called the **negative log-likelihood**, the same loss used to pretrain the model. The mask only decides which positions go into the sum. TRL averages over every counted token in the batch, not trace by trace, so a long trace weighs more than a short one. This is the number the trainer logs. Our run on the [hands-on page](./hands-on.mdx) ends at about 0.18, which means the model gives the teacher's tokens a probability of about 0.84 on average (\\( e^{-0.18} \\), a geometric mean).
 
 ## Check yourself
 

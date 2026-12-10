@@ -1,6 +1,6 @@
 # Trace datasets
 
-TRL's `SFTTrainer` trains on conversations in the same message format you saw in [Anatomy of an agent trace](../unit1/anatomy-of-a-trace). A trace dataset for an agent needs two columns (ours also keeps a `task_id`):
+TRL's `SFTTrainer` trains on conversations in the same message format you saw in [Anatomy of an agent trace](../unit1/anatomy-of-a-trace.mdx). A trace dataset for an agent needs two columns (ours also keeps a `task_id`):
 
 - `messages`: the conversation, with `user`, `assistant` and `tool` messages. Assistant messages that call a tool have a `tool_calls` field.
 - `tools`: the JSON schema of the tools the agent had, the same one passed to the model during the run.

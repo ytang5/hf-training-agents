@@ -1,52 +1,91 @@
 [![Training Agents](brand/readme-banner-1280x400.png)](https://huggingface.co/learn/training-agents-course)
 
-# Training Agents
+# Training Agents on Local Hardware
 
-The Training Agents course teaches how language models are post-trained (supervised fine-tuning, distillation and reinforcement learning), using a coding agent as the running example in Units 1 to 4. Later units train a data-analysis agent in an RL environment and cover training through agent harnesses.
+Run the Hugging Face Training Agents course on your own machine. Unit 1 can use an existing vLLM endpoint from a lightweight CPU container. Unit 2 trains a Qwen3 student with ms-swift on one NVIDIA GPU, saves weights locally, and evaluates the exported student on the same MBPP tasks. Public models and datasets download from the Hugging Face Hub. The local exercises require no HF Jobs account.
 
-Every exercise is a script that runs on [Hugging Face Jobs](https://huggingface.co/docs/hub/jobs), so you don't need a GPU of your own. Doing all of them, with their evaluations, costs about $21 to $22.50.
+**中文快速指引**　已有 vLLM 服务时，从下方 Unit 1 的 `client` 开始。训练用 `train` 和 ms-swift，默认使用公开教师轨迹，完成后在 `runs/` 找到合并模型。课程原版 TRL 全参训练保留在 `reference` 中。
 
-- **Read the course:** [hf.co/learn/training-agents-course](https://huggingface.co/learn/training-agents-course)
-- **Sign up:** follow the [course organization](https://huggingface.co/training-agents-course) on the Hub
+## Start here
 
-Units 0 to 2 are out now, Units 3 to 7 are coming soon.
+| Goal | Entry point |
+| --- | --- |
+| Set up Docker, storage and GPU access | [Unit 0 setup](units/en/unit0/setup.mdx) |
+| Run the coding agent against MBPP | [Unit 1 hands-on](units/en/unit1/hands-on.mdx) |
+| Train on teacher traces or generate your own | [Unit 2 hands-on](units/en/unit2/hands-on.mdx) |
+| Compare the base model with a trained checkpoint | [Unit 2 evaluation](units/en/unit2/evaluate.mdx) |
 
-| Unit | Topic | Description |
-| ---- | ----- | ----------- |
-| 0 | Welcome | Onboarding and setup |
-| 1 | Foundations | What it means to train an agent, traces, evaluation |
-| 2 | SFT on agent traces | Learning from a stronger model's traces |
-| 3 | Distillation | Learning from a teacher's tokens or probabilities |
-| 4 | RL with GRPO | Learning from a score on the model's own answers |
-| 5 | RL environments | Learning from acting in an environment, on data-analysis tasks |
-| 6 | Harnesses and scale | Training through a real agent harness, async RL |
-| 7 | Final project | Training the best data-analysis agent you can, for the Final certificate |
-
-## Prerequisites
-
-- Familiarity with LLMs. Fine-tuning experience helps but isn't required (see the [LLM Course](https://huggingface.co/learn/llm-course))
-- Python and the command line
-- A Hugging Face account ([hf.co/join](https://hf.co/join))
-
-## Repository layout
-
-- `units/en/`: course pages (`.mdx`) and `_toctree.yml`
-- `scripts/unitN/`: the scripts each hands-on runs on HF Jobs, with pinned versions
-- `tests/`: checks that the copies of shared code in the scripts stay identical
-- `.github/workflows/`: documentation build with [doc-builder](https://github.com/huggingface/doc-builder), and the tests on every pull request
-
-## Preview locally
+Install Docker with the Compose plugin. The GPU services require a compatible NVIDIA driver and NVIDIA Container Toolkit. An accessible OpenAI-compatible vLLM endpoint with automatic tool calling is sufficient for the CPU client. Run these commands from the repository root, in Bash:
 
 ```bash
-pip install hf-doc-builder watchdog
-doc-builder preview training-agents-course units/en --not_python_module
+git clone https://github.com/ytang5/hf-training-agents.git
+cd hf-training-agents
+mkdir -p cache runs
+export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
+set -o pipefail
+docker compose build client train
+docker compose run --rm train -c 'import torch, importlib.metadata as m; x=torch.ones((32,32),device="cuda",dtype=torch.bfloat16,requires_grad=True); (x@x).mean().backward(); print(m.version("ms-swift"), torch.cuda.get_device_name(), x.grad[0,0].item())'
 ```
 
-## Contributing
+Build only `client` for inference against an existing endpoint. `train` installs ms-swift 4.4.1 and PyTorch 2.11.0 with CUDA 12.8. This is the stack used on the ARM64 NVIDIA GB10. The default build uses public base images. If your own machine already has that stack in a local Docker image, you can set `SWIFT_BASE` in an untracked `.env` to reuse its layers.
 
-- Found a bug? Open an issue.
-- Want to improve content? Submit a PR.
-- Want to add a unit? Open an issue first to discuss it.
+## Unit 1 · Connect an existing vLLM
+
+From the container, use an address that reaches the service. Docker maps `host.docker.internal` to the host gateway. A service on another machine can be reached through its LAN address. The service must listen on an interface reachable from the container. Supply a model ID returned by `/v1/models`.
+
+```bash
+BASE_URL=http://host.docker.internal:8000/v1
+docker compose run --rm -T client -c 'import sys,httpx; r=httpx.get(sys.argv[1]+"/models"); r.raise_for_status(); print([m["id"] for m in r.json()["data"]])' "$BASE_URL"
+MODEL_ID=your-served-model-id   # paste an ID from the preceding command
+
+docker compose run --rm -T client /workspace/scripts/unit1/evaluate.py \
+  --base-url "$BASE_URL" --models "$MODEL_ID" --num-problems 1 --num-samples 1 \
+  --concurrency 1 --max-tokens 512 --print-samples 1 2>&1 | tee runs/unit1-smoke.log
+```
+
+The script starts OpenEnv inside the client container. Look for a tool call, a tool response, and an `[eval] RESULT` line. A score of zero can be a genuine wrong answer; check for `problem failed` before interpreting it. For a key-protected local endpoint, pass `-e VLLM_API_KEY` to `docker compose run` with the variable set in your shell. `--env-url` addresses OpenEnv. `--base-url` addresses inference. For the course baseline, serve `Qwen/Qwen3-1.7B` using the Hermes tool parser. A different served model produces its own baseline.
+
+## Unit 2 · Train with ms-swift
+
+This smoke run downloads the public student weights (~4 GB) and teacher data, converts four traces, takes one LoRA optimizer step, and merges the adapter. Choose an empty output directory for each run.
+
+```bash
+docker compose run --rm -T train /workspace/scripts/unit2/train_swift.py \
+  --model Qwen/Qwen3-1.7B --dataset training-agents-course/mbpp-teacher-traces \
+  --lora --limit 4 --batch-size 1 --gradient-accumulation-steps 1 \
+  --max-steps 1 --output-dir /runs/swift-smoke 2>&1 | tee runs/swift-smoke.log
+```
+
+The run writes Swift JSONL to `runs/swift-smoke/traces.jsonl` and exports the model at `runs/swift-smoke/model`. To inspect all 1,380 converted examples first, use `--convert-only --output-dir /runs/converted` with no sample limit. To train using your own validated trajectories, pass a Parquet file or train-split dataset directory mounted under `/runs`. For a two-epoch LoRA run, remove `--limit` and `--max-steps`, use a new output directory, and set the desired effective batch size. On one GPU, microbatch 1 with 16 accumulation steps gives the course reference batch of 16. Omit `--lora` for full-parameter SFT.
+
+Swift trains all assistant rounds, including tool-call arguments. The converter preserves assistant text accompanying a tool call. It trims a final tool observation when no later assistant target follows and reports how many traces were affected. The Hermes and TRL Qwen3 templates can differ at whitespace boundaries. For the upstream trainer and its exact assistant masks, build `reference` and follow [the TRL exercise](units/en/unit2/hands-on.mdx).
+
+## Evaluate the exported model
+
+To reuse an existing server, make the exported directory visible to that server, load the exported **student** as a model, then pass its served ID to the Unit 1 command. For a paired comparison in a single run, the external endpoint must expose both IDs. Alternatively, the optional `eval` image loads the two checkpoints **in sequence** on one GPU. This command uses the course's base tokenizer for both:
+
+```bash
+docker compose build eval
+docker compose run --rm -T eval /workspace/scripts/unit1/evaluate.py \
+  --models Qwen/Qwen3-1.7B /runs/swift-smoke/model --tokenizer Qwen/Qwen3-1.7B \
+  --max-model-len 4096 --num-problems 1 --num-samples 1 --concurrency 1
+```
+
+The self-hosted vLLM memory fraction defaults to 0.20 for small-model trials and is adjustable through `COURSE_GPU_MEMORY_FRACTION`. Reserve enough unified memory when other services share a Spark. The full evaluation uses 257 problems and three samples per problem. [Local evaluation walkthrough](units/en/unit2/evaluate.mdx)
+
+## Repository and upstream updates
+
+This Apache-2.0 adaptation retains the upstream Git history, course order, and paths. The starting point is [Hugging Face's course at 185f1b4](https://github.com/huggingface/training-agents-course/tree/185f1b4fa5835c6fcdd715e7e7bb8b199d7a67a0). The checkout covers Units 0–2. Source lessons live in `units/en/`, runnable exercises in `scripts/unitN/`, and tests in `tests/`. Caches, checkpoints and experiment logs under `cache/` and `runs/` are local to each checkout.
+
+To compare a new upstream release, register the source remote once and inspect the changes:
+
+```bash
+git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/huggingface/training-agents-course.git
+git fetch upstream
+git log --oneline HEAD..upstream/main
+```
+
+Run the regression tests with `uvx pytest tests/`. To preview the lessons with Hugging Face's doc-builder, use `uvx --from hf-doc-builder --with watchdog doc-builder preview training-agents-course units/en --not_python_module`.
 
 ## Instructors
 

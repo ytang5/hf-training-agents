@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Local course adaptation: --base-url can reuse a running model endpoint.
+
 # /// script
 # dependencies = [
 #     "vllm==0.29.0",
@@ -34,6 +36,7 @@ bootstrap interval over problems), as in evaluate.py.
 """
 
 import argparse
+from contextlib import contextmanager
 import concurrent.futures
 import os
 import random
@@ -56,6 +59,10 @@ BOOTSTRAP_DRAWS = 5000
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="GSM8K retention check, paired against the base model.")
+    parser.add_argument(
+        "--base-url", help="Use an existing OpenAI-compatible vLLM API (including /v1). "
+        "Pass a served model ID. Server launch options only apply when this flag is omitted.",
+    )
     parser.add_argument("--models", nargs="+", required=True, help="Model ids or mounted paths to evaluate in turn. Put the base model first.")
     parser.add_argument("--num-problems", type=int, default=500, help="The first N problems of the GSM8K test split (1,319 in all).")
     parser.add_argument("--num-samples", type=int, default=3, help="Runs per problem, averaged. More runs, less noise.")
@@ -111,13 +118,25 @@ def _server_ready(client: OpenAI) -> bool:
         return False
 
 
-def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list[float]:
+@contextmanager
+def model_client(model: str, args: argparse.Namespace):
+    if args.base_url:
+        with OpenAI(base_url=args.base_url, api_key=os.environ.get("VLLM_API_KEY") or "none") as client:
+            models = client.with_options(max_retries=0, timeout=10.0).models.list()
+            model_ids = [entry.id for entry in models.data]
+            if model not in model_ids:
+                raise ValueError(f"{model!r} is not served by {args.base_url}. Available model IDs: {model_ids}")
+            yield client
+        return
+
     cmd = ["vllm", "serve", model, "--port", "8000", "--max-model-len", str(args.max_model_len)]
     # Checkpoints saved with transformers v5 write a tokenizer config that older versions
     # (the one vLLM installs) can't read. Training doesn't change the tokenizer, so the base
     # model's tokenizer works for them.
     if args.tokenizer:
         cmd += ["--tokenizer", args.tokenizer]
+    if gpu_memory_fraction := os.environ.get("COURSE_GPU_MEMORY_FRACTION"):
+        cmd += ["--gpu-memory-utilization", gpu_memory_fraction]
     server_log = open("vllm_server.log", "w")
     # FlashInfer's sampler and DeepGEMM (used on H100/H200) need extra CUDA tooling that the
     # default HF Jobs image doesn't ship. vLLM's defaults without them work everywhere.
@@ -140,6 +159,15 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
             print("".join(l for l in lines if "ERROR" in l or "Error" in l)[-6000:], flush=True)
             print("".join(lines[-15:]), flush=True)
             raise RuntimeError(f"vLLM server for {model} never came up")
+        yield client
+    finally:
+        server.terminate()
+        server.wait(timeout=60)
+        time.sleep(10)
+
+
+def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list[float]:
+    with model_client(model, args) as client:
         print(f"[eval] {model}: server up, evaluating {len(problems)} runs", flush=True)
         scores = [0.0] * len(problems)  # in the order of `problems`, so models can be compared problem by problem
         samples = []
@@ -164,10 +192,6 @@ def evaluate_model(model: str, problems: list, args: argparse.Namespace) -> list
         for score, problem, answer in samples:
             print(f"\n[sample] {model} correct={score:.0f} reference={problem['reference']:g}\n{answer[-1500:]}", flush=True)
         return scores
-    finally:
-        server.terminate()
-        server.wait(timeout=60)
-        time.sleep(10)
 
 
 def load_problems(num_problems: int) -> list[dict]:
