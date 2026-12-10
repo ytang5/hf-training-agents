@@ -31,12 +31,12 @@ Build only `client` for inference against an existing endpoint. `train` installs
 
 ## Unit 1 · Connect an existing vLLM
 
-From the container, use an address that reaches the service. Docker maps `host.docker.internal` to the host gateway. A service on another machine can be reached through its LAN address. The service must listen on an interface reachable from the container. Supply a model ID returned by `/v1/models`.
+From the container, use an address that reaches the service. Docker maps `host.docker.internal` to the host gateway. A service on another machine can be reached through its LAN address. The service must listen on an interface reachable from the container. The example uses the reference Spark’s Qwen3-1.7B endpoint on port 8002. On another deployment, use the port of your model server and one of the IDs returned by that server’s `/v1/models`.
 
 ```bash
-BASE_URL=http://host.docker.internal:8000/v1
+BASE_URL=http://host.docker.internal:8002/v1
 docker compose run --rm -T client -c 'import sys,httpx; r=httpx.get(sys.argv[1]+"/models"); r.raise_for_status(); print([m["id"] for m in r.json()["data"]])' "$BASE_URL"
-MODEL_ID=your-served-model-id   # paste an ID from the preceding command
+MODEL_ID=Qwen/Qwen3-1.7B
 
 docker compose run --rm -T client /workspace/scripts/unit1/evaluate.py \
   --base-url "$BASE_URL" --models "$MODEL_ID" --num-problems 1 --num-samples 1 \

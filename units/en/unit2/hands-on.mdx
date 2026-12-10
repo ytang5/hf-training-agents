@@ -37,8 +37,9 @@ To compare ms-swift and TRL, select the same training method (full or LoRA), eff
 Serve your teacher on a tool-capable endpoint. The original experiment used Qwen3-32B. If you use a different teacher, record its actual model ID and keep its dataset separate when comparing training methods. Start with a few MBPP training problems before expanding to all 464:
 
 ```bash
+# Local teacher on the reference Spark. For the upstream teacher, use the endpoint serving Qwen/Qwen3-32B.
 BASE_URL=http://host.docker.internal:8000/v1
-TEACHER=Qwen/Qwen3-32B              # replace with the actual served model ID
+TEACHER=qwen3.6-35b-a3b
 docker compose run --rm -T client /workspace/scripts/unit2/generate_traces.py \
   --base-url "$BASE_URL" --teacher "$TEACHER" \
   --num-problems 4 --samples-per-problem 1 --concurrency 1 \

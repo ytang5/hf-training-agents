@@ -59,11 +59,11 @@ def solve_one(client, model, problem, args):
 
 ### Inspect a trajectory with your current model
 
-Complete [Setup](../unit0/setup.mdx). Set `MODEL_ID` to one of the IDs printed by the endpoint check. This example uses a vLLM server listening on the Docker host at port 8000.
+Complete [Setup](../unit0/setup.mdx). On the reference DGX Spark, port 8002 serves the course baseline and port 8000 serves the 35B model. On another machine, set `BASE_URL` to your vLLM endpoint and choose a `MODEL_ID` listed by its `/models` route.
 
 ```bash
-BASE_URL=http://host.docker.internal:8000/v1
-MODEL_ID=Qwen/Qwen3-1.7B       # replace with the ID served by your endpoint
+BASE_URL=http://host.docker.internal:8002/v1
+MODEL_ID=Qwen/Qwen3-1.7B
 set -o pipefail
 docker compose run --rm -T client /workspace/scripts/unit1/evaluate.py \
   --base-url "$BASE_URL" --models "$MODEL_ID" --num-problems 1 --num-samples 1 \

@@ -15,10 +15,10 @@ The first build and first exercise need network access to download packages and 
 
 ## Check your model endpoint
 
-For an existing vLLM server on host port 8000, query the list of model IDs from the client:
+From the client, query the model server you intend to use. The reference DGX Spark serves Qwen3-1.7B on port 8002. Substitute your own address when using a different deployment:
 
 ```bash
-docker compose run --rm client -c 'import json, urllib.request; print([m["id"] for m in json.load(urllib.request.urlopen("http://host.docker.internal:8000/v1/models", timeout=10))["data"]])'
+docker compose run --rm client -c 'import json, urllib.request; print([m["id"] for m in json.load(urllib.request.urlopen("http://host.docker.internal:8002/v1/models", timeout=10))["data"]])'
 ```
 
 Record the ID you will pass to Unit 1. For a server on a different machine or port, use its reachable address. The server must support automatic tool calls and the tool parser for the model it serves. If you want the scripts to launch vLLM for you, use the `eval` route in the [Unit 1 hands-on](../unit1/hands-on.mdx).
