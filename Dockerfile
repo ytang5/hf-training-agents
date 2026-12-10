@@ -7,11 +7,23 @@ COPY --from=uv-tool /uv /usr/local/bin/uv
 WORKDIR /workspace
 ENTRYPOINT ["python3"]
 
-FROM python-base AS client
-# Only the API client and the isolated coding environment run in this image.
+FROM python:3.12-slim AS client-requirements
 COPY scripts/unit1/evaluate.py /tmp/evaluate.py
-RUN python -c 'import pathlib,tomllib; s=pathlib.Path("/tmp/evaluate.py").read_text().split("# /// script\n",1)[1].split("# ///",1)[0]; deps=tomllib.loads("\n".join(line.removeprefix("# ") for line in s.splitlines()))["dependencies"]; pathlib.Path("/tmp/client.txt").write_text("\n".join(d for d in deps if not d.startswith(("vllm==","transformers=="))))' \
-    && uv pip install --system --no-cache -r /tmp/client.txt
+RUN python - <<'PYTHON'
+from pathlib import Path
+import tomllib
+
+script = Path("/tmp/evaluate.py").read_text()
+metadata = script.split("# /// script\n", 1)[1].split("# ///", 1)[0]
+config = tomllib.loads("\n".join(line.removeprefix("# ") for line in metadata.splitlines()))
+# Inference runs on the external server. Keep the SDK, datasets and OpenEnv client/server.
+packages = [dep for dep in config["dependencies"] if not dep.startswith(("vllm==", "transformers=="))]
+Path("/client-requirements.txt").write_text("\n".join(packages) + "\n")
+PYTHON
+
+FROM python-base AS client
+COPY --from=client-requirements /client-requirements.txt /tmp/client-requirements.txt
+RUN uv pip install --system --no-cache -r /tmp/client-requirements.txt
 COPY scripts /workspace/scripts
 
 FROM python-base AS reference

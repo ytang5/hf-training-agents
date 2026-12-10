@@ -15,7 +15,7 @@ Run the Hugging Face Training Agents course on your own machine. Unit 1 can use 
 | Train on teacher traces or generate your own | [Unit 2 hands-on](units/en/unit2/hands-on.mdx) |
 | Compare the base model with a trained checkpoint | [Unit 2 evaluation](units/en/unit2/evaluate.mdx) |
 
-Install Docker with the Compose plugin. The GPU services require a compatible NVIDIA driver and NVIDIA Container Toolkit. An accessible OpenAI-compatible vLLM endpoint with automatic tool calling is sufficient for the CPU client. Run these commands from the repository root, in Bash:
+Install Docker with the Compose plugin (2.30 or later for GPU services). The GPU services require a compatible NVIDIA driver and NVIDIA Container Toolkit. An accessible OpenAI-compatible vLLM endpoint with automatic tool calling is sufficient for the CPU client. Clone the repository, then run the remaining commands from its root in Bash:
 
 ```bash
 git clone https://github.com/ytang5/hf-training-agents.git
@@ -72,6 +72,10 @@ docker compose run --rm -T eval /workspace/scripts/unit1/evaluate.py \
 ```
 
 The self-hosted vLLM memory fraction defaults to 0.20 for small-model trials and is adjustable through `COURSE_GPU_MEMORY_FRACTION`. Reserve enough unified memory when other services share a Spark. The full evaluation uses 257 problems and three samples per problem. [Local evaluation walkthrough](units/en/unit2/evaluate.mdx)
+
+## Validation
+
+On an ARM64 DGX Spark (GB10), the CPU client completed one MBPP problem through an existing tool-capable vLLM service and local OpenEnv. In a separate run, ms-swift trained Qwen3-1.7B for one BF16 LoRA optimizer step using a four-trace subset, merged the adapter, and reloaded the exported model for generation. These smoke checks exercise the local interfaces. Use the full paired evaluation to measure the effect of training.
 
 ## Repository and upstream updates
 
